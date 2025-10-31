@@ -10,117 +10,97 @@ def weak_heuristic(problem: SokobanProblem, state: SokobanState):
 #TODO: Import any modules and write any functions you want to use
 import collections
 from typing import List
-def link_nodes(network, src, dest, cap, weight):
+def linker(map, src, dest, weight):
     """
-    Append a forward and reverse edge to a residual graph.
-
-    Parameters:
-        network : list[list]
-            Adjacency list of edges in the residual graph.
-        src, dest : int
-            Source and destination node indices.
-        cap : int
-            Capacity of the edge.
-        weight : float
-            Cost of traversing the edge.
+    Adds a forward and reverse edge with fixed capacity=1 as each square can only hold 1 crate
     """
-    network[src].append([dest, cap, weight, len(network[dest])])
-    network[dest].append([src, 0, -weight, len(network[src]) - 1])
+    crate_capacity = 1
+    map[src].append([dest, crate_capacity, weight, len(map[dest])])
+    map[dest].append([src, crate_capacity -1, -weight, len(map[src]) - 1])
 
 
-def construct_network(cost_table: List[List[float]]):
+
+def construct_map_graph(cost_matrix: List[List[float]]):
     """
-    Build a directed flow network where crates are matched to goals.
-    Each crate is connected to every goal with its corresponding distance cost.
-
-    Returns:
-        (graph, source, sink)
+    Build a directed graph where crates are matched to goals,each crate is connected to
+    every goal with its cost
     """
-    num_crates = len(cost_table)
-    num_goals = len(cost_table[0])
-    src, sink = 0, num_crates + num_goals + 1
-    graph = [[] for _ in range(sink + 1)]
+    numof_crates = len(cost_matrix)
+    numof_goals = len(cost_matrix[0])
+    start = 0
+    end = numof_crates + numof_goals + 1
+    map_graph = [[] for _ in range(end + 1)]
 
-    # Connect source → each crate node
-    for c in range(num_crates):
-        link_nodes(graph, src, 1 + c, 1, 0)
-        # Connect crate → all goals
-        for g in range(num_goals):
-            link_nodes(graph, 1 + c, 1 + num_crates + g, 1, cost_table[c][g])
+    # Connect source to each crate node
+    for c in range(numof_crates):
+        linker(map_graph, start, 1 + c, 0)
+        # Connect crates to all goals nodes
+        for g in range(numof_goals):
+            linker(map_graph, 1 + c, 1 + numof_crates + g, cost_matrix[c][g])
 
-    # Connect goals → sink
-    for g in range(num_goals):
-        link_nodes(graph, 1 + num_crates + g, sink, 1, 0)
+    # Connect goals to the end
+    for g in range(numof_goals):
+        linker(map_graph, 1 + numof_crates + g, end, 0)
 
-    return graph, src, sink
+    return map_graph, start, end
 
 
-def min_cost_assignment(cost_table: List[List[float]]) -> float:
-    """
-    Solves the minimum-cost assignment problem using
-    the Successive Shortest Path algorithm.
-    """
-    graph, src, sink = construct_network(cost_table)
-    crate_count = len(cost_table)
+def min_cost(cost_matrix: List[List[float]]) -> float:
+    map_graph, start, end = construct_map_graph(cost_matrix)
+    crate_count = len(cost_matrix)
     total_cost = 0
     flow = 0
 
     while flow < crate_count:
         # Initialize shortest-path arrays
-        dist = [float("inf")] * (sink + 1)
-        parent = [(-1, -1)] * (sink + 1)
-        in_queue = [False] * (sink + 1)
-        dist[src] = 0
+        # very big number as we want min distance
+        dist = [10**9] * (end + 1)
+        # node and edge of parent node
+        parent = [(-1, -1)] * (end + 1)
+        # is this node in queue?
+        in_queue = [False] * (end + 1)
+        # dsitance to the start node is zero
+        dist[start] = 0
 
-        q = collections.deque([src])
-        in_queue[src] = True
+        nodes_queue = collections.deque([start])
+        in_queue[start] = True
 
-        # SPFA-style relaxation loop
-        while q:
-            u = q.popleft()
-            in_queue[u] = False
+        while nodes_queue:
+            current_node = nodes_queue.popleft()
+            in_queue[current_node] = False
 
-            for idx, (v, cap, weight, _) in enumerate(graph[u]):
-                if cap and dist[v] > dist[u] + weight:
-                    dist[v] = dist[u] + weight
-                    parent[v] = (u, idx)
-                    if not in_queue[v]:
-                        q.append(v)
-                        in_queue[v] = True
+            for index, (temp, cap, weight, _) in enumerate(map_graph[current_node]):
+                if cap and dist[temp] > dist[current_node] + weight:
+                    dist[temp] = dist[current_node] + weight
+                    parent[temp] = (current_node, index)
+                    if not in_queue[temp]:
+                        nodes_queue.append(temp)
+                        in_queue[temp] = True
 
-        if dist[sink] == float("inf"):
-            break  # No augmenting path
+        if dist[end] == 10**9:
+            break
 
-        # Push 1 unit of flow along the found path
         flow += 1
-        total_cost += dist[sink]
-        node = sink
+        total_cost += dist[end]
+        node = end
 
-        while node != src:
+        while node != start:
             prev, edge_idx = parent[node]
-            rev_idx = graph[prev][edge_idx][3]
-            graph[prev][edge_idx][1] -= 1
-            graph[node][rev_idx][1] += 1
+            rev_idx = map_graph[prev][edge_idx][3]
+            map_graph[prev][edge_idx][1] -= 1
+            map_graph[node][rev_idx][1] += 1
             node = prev
 
     return total_cost
 
 
-# ---------------------------------------------------------------------------
-# Distance caching utilities
-# ---------------------------------------------------------------------------
-
 def precompute_goal_distances(problem: SokobanProblem):
-    """
-    Performs BFS from each goal to determine reachability costs to all tiles.
-    Saves results into the problem cache for reuse.
-    """
-    walkable = problem.layout.walkable
-    INF = problem.layout.width * problem.layout.height + 1
+    walkable_positions = problem.layout.walkable
+    Un_reachable = problem.layout.width * problem.layout.height + 1
     all_distances = {}
 
     for goal in problem.layout.goals:
-        dist_grid = [[INF] * problem.layout.height for _ in range(problem.layout.width)]
+        dist_grid = [[Un_reachable] * problem.layout.height for _ in range(problem.layout.width)]
         dist_grid[goal.x][goal.y] = 0
         q = collections.deque([goal])
 
@@ -128,9 +108,9 @@ def precompute_goal_distances(problem: SokobanProblem):
             curr = q.popleft()
             for direction in Direction:
                 nxt = curr + direction.to_vector()
-                if nxt in walkable and dist_grid[nxt.x][nxt.y] == INF:
+                if nxt in walkable_positions and dist_grid[nxt.x][nxt.y] == Un_reachable:
                     ahead = nxt + direction.to_vector()
-                    if ahead in walkable:
+                    if ahead in walkable_positions:
                         dist_grid[nxt.x][nxt.y] = dist_grid[curr.x][curr.y] + 1
                         q.append(nxt)
         all_distances[goal] = dist_grid
@@ -138,9 +118,6 @@ def precompute_goal_distances(problem: SokobanProblem):
     problem.cache()['goal_distances'] = all_distances
 
 
-# ---------------------------------------------------------------------------
-# Strong heuristic implementation
-# ---------------------------------------------------------------------------
 
 def strong_heuristic(problem: SokobanProblem, state: SokobanState) -> float:
     #TODO: ADD YOUR CODE HERE
@@ -149,11 +126,7 @@ def strong_heuristic(problem: SokobanProblem, state: SokobanState) -> float:
     # which is the number of get_actions calls during the search
     #NOTE: you can use problem.cache() to get a dictionary in which you can store information that will persist between calls of this function
     # This could be useful if you want to store the results heavy computations that can be cached and used across multiple calls of this function
-    """
-    A strong admissible heuristic for Sokoban based on optimal crate-to-goal matching.
-    It computes a minimum-cost assignment between crates and goals
-    using cached distance information and min-cost flow.
-    """
+
     cache = problem.cache()
 
     if 'goal_distances' not in cache:
@@ -172,6 +145,6 @@ def strong_heuristic(problem: SokobanProblem, state: SokobanState) -> float:
         for crate in state.crates
     ]
 
-    heuristic_value = min_cost_assignment(cost_matrix)
+    heuristic_value = min_cost(cost_matrix)
     cache['memoized_costs'][key] = heuristic_value
     return heuristic_value
